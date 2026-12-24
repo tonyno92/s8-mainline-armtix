@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/common.sh"
+source "$SCRIPT_DIR/lib/state.sh"
+
+FROM_PHASE=1
+TO_PHASE=5
+ONLY_PHASE=""
+FORCE=0
+NON_INTERACTIVE=0
+SKIP_DOCTOR=0
+CUSTOM_CONF=""
+
+usage() {
+  cat << 'EOU'
+Uso: ./bootstrap [opzioni]
+
+Opzioni:
+  --from <1..5>        Avvia dalla fase indicata (default: 1)
+  --to <1..5>          Si ferma alla fase indicata (default: 5)
+  --only <1..5>        Esegue solo una fase specifica
+  --force              Riesegue anche fasi già completate
+  --non-interactive    Fallisce invece di chiedere input
+  --skip-doctor        Salta il controllo iniziale
+  --config <file>      File di configurazione aggiuntivo
+  --help, -h           Mostra aiuto
+EOU
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --from) FROM_PHASE="${2:-}"; shift 2 ;;
+    --to) TO_PHASE="${2:-}"; shift 2 ;;
+    --only) ONLY_PHASE="${2:-}"; shift 2 ;;
+    --force) FORCE=1; shift ;;
+    --non-interactive) NON_INTERACTIVE=1; shift ;;
+    --skip-doctor) SKIP_DOCTOR=1; shift ;;
+    --config) CUSTOM_CONF="${2:-}"; shift 2 ;;
+    --help|-h) usage; exit 0 ;;
+    *) echo "Opzione non valida: $1" >&2; usage; exit 1 ;;
+  esac
+done
+
+if [[ -n "$ONLY_PHASE" ]]; then
+  FROM_PHASE="$ONLY_PHASE"
+  TO_PHASE="$ONLY_PHASE"
+fi
+
+export FORCE NON_INTERACTIVE
+
+init_paths
+load_config "$CUSTOM_CONF"
+setup_logging "bootstrap"
+load_meta
+
+log_info "Log sessione: $LOG_FILE"
+
+if [[ "$SKIP_DOCTOR" -eq 0 ]]; then
+  log_info "Esecuzione preliminare di ./doctor..."
+  set +e
+  "$REPO_ROOT/doctor" ${CUSTOM_CONF:+--config "$CUSTOM_CONF"}
+  DOC_RC=$?
+  set -e
+  [[ "$DOC_RC" -eq 1 ]] && die "Doctor ha rilevato errori bloccanti."
+fi
+
+PHASES=(
+  "01_host_container:Setup workspace isolato e container Distrobox '$DISTROBOX_NAME'"
+  "02_device_backup:Backup di sicurezza S8 (BOOT/EFS/RECOVERY) e ispezione firmware"
+  "03_build_artifacts:Download busybox, compilazione kernel Mainline/shim e ARMtix"
+  "04_flash_device:Formattazione USERDATA, installazione ARMtix/moduli/firmware e flash BOOT"
+  "05_first_boot_verify:Riavvio, verifica SSH/RNDIS/GPU/CPU/Wi-Fi + guida Step 7"
+)
+
+for idx in "${!PHASES[@]}"; do
+  num=$((idx + 1))
+  (( num < FROM_PHASE || num > TO_PHASE )) && continue
+  IFS=: read -r phase_id phase_desc <<< "${PHASES[$idx]}"
+  phase_script="$REPO_ROOT/phases/${phase_id}.sh"
+  [[ -x "$phase_script" ]] || die "Script mancante: $phase_script"
+
+  echo ""
+  echo "=================================================================="
+  log_info "FASE $num/5 ($phase_id): $phase_desc"
+  echo "=================================================================="
+
+  if [[ "$FORCE" -eq 0 ]] && is_phase_done "$phase_id"; then
+    log_ok "Fase '$phase_id' già completata (usa --force per rieseguirla). Salto."
+    continue
+  fi
+
+  "$phase_script" || die "Errore in '$phase_id'. Per riprendere: ./bootstrap --from $num"
+done
+
+echo ""
+echo "=================================================================="
+log_ok "BOOTSTRAP COMPLETATO!"
+echo "=================================================================="
+if (( TO_PHASE >= 5 )); then
+  echo "Stato raggiunto: Galaxy S8 su Linux Mainline + ARMtix (pre-Step 7)."
+  echo "Guida informativa Step 7: $REPO_ROOT/docs/STEP7_NEXT.md"
+fi

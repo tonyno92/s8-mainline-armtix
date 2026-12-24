@@ -1,0 +1,8 @@
+.env
+config/local.conf
+config/*.local.conf
+workspace/
+state/
+logs/
+*.bak
+*.tmp

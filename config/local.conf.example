@@ -1,0 +1,11 @@
+# Copia in config/local.conf (escluso da Git) e proteggi i permessi:
+#   cp config/local.conf.example config/local.conf && chmod 600 config/local.conf
+
+TARGET_PASSWORD=""
+WIFI_SSID=""
+WIFI_PSK=""
+HOST_USB_IFACE=""
+
+# Opzionali per fissare versioni specifiche:
+# EXYNOS_COMMIT=""
+# ARMTIX_IMAGE_FILE="armtix-openrc-20260921.tar.xz"

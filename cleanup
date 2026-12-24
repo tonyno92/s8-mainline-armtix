@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/common.sh"
+
+init_paths
+source "$REPO_ROOT/config/defaults.conf"
+[[ -f "$REPO_ROOT/config/local.conf" ]] && source "$REPO_ROOT/config/local.conf"
+
+CLEAN_ALL=0
+REMOVE_IMAGE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --all) CLEAN_ALL=1; shift ;;
+    --remove-image) REMOVE_IMAGE=1; shift ;;
+    --help|-h)
+      echo "Uso: ./cleanup [--all] [--remove-image]"
+      echo "  default: rimuove container '$DISTROBOX_NAME' e build preservando workspace/backup/"
+      echo "  --all:   rimuove anche workspace/backup/, state/ e logs/"
+      exit 0
+      ;;
+    *) echo "Opzione sconosciuta: $1" >&2; exit 1 ;;
+  esac
+done
+
+echo ">>> Rimozione container Distrobox '$DISTROBOX_NAME'..."
+distrobox stop "$DISTROBOX_NAME" --yes 2>/dev/null || true
+distrobox rm "$DISTROBOX_NAME" --force 2>/dev/null || true
+
+if [[ "$REMOVE_IMAGE" -eq 1 ]]; then
+  echo ">>> Rimozione immagine OCI '$DISTROBOX_IMAGE'..."
+  if command -v podman >/dev/null 2>&1; then
+    podman rmi -f "$DISTROBOX_IMAGE" 2>/dev/null || true
+  elif command -v docker >/dev/null 2>&1; then
+    docker rmi -f "$DISTROBOX_IMAGE" 2>/dev/null || true
+  fi
+fi
+
+if [[ "$CLEAN_ALL" -eq 1 ]]; then
+  echo "⚠️  Verranno eliminati anche backup (EFS/BOOT/RECOVERY), state/ e logs/!"
+  read -rp "Scrivi 'ELIMINA' per confermare: " conf
+  [[ "$conf" == "ELIMINA" ]] || { echo "Annullato."; exit 0; }
+  chmod -R u+rwX "$WORKSPACE_DIR" "$STATE_DIR" "$LOG_DIR" 2>/dev/null || true
+  rm -rf "$WORKSPACE_DIR" "$STATE_DIR" "$LOG_DIR"
+  echo "✅ Pulizia totale completata."
+else
+  for sub in box-home exynos8895-mainline armtix-dl busybox-unpack stage_rootfs; do
+    rm -rf "${WORKSPACE_DIR:?}/$sub"
+  done
+  rm -f "$WORKSPACE_DIR"/*.apk "$WORKSPACE_DIR"/*.tar "$WORKSPACE_DIR"/kfw-host
+  rm -rf "$STATE_DIR"
+  echo "✅ Pulizia completata. Backup preservati in $WORKSPACE_DIR/backup/."
+fi
