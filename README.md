@@ -4,6 +4,8 @@ Repository autonomo e idempotente per compilare e installare **Linux Mainline (`
 
 Il bootstrap si arresta allo stato verificato di fine Step 6 e mostra la guida informativa per lo Step 7 (`docs/STEP7_NEXT.md`).
 
+Per capire nel dettaglio come funzionano a basso livello SoC Exynos 8895, bootloader S-Boot, shim, partizioni e firmware Samsung, leggi [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
 ## Prerequisiti hardware (non automatizzabili)
 1. Samsung Galaxy S8 Exynos `SM-G950F` / `SM-G950FD` (`dreamlte`).
 2. Bootloader sbloccato e TWRP già installata.
