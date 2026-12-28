@@ -67,10 +67,10 @@ if [[ "$DO_WIFI" -eq 1 ]]; then
   '
 fi
 
-echo ""
-echo "=================================================================="
-echo "  RIEPILOGO INFORMATIVO STEP 7 (NON ESEGUITO AUTOMATICAMENTE)"
-echo "=================================================================="
-cat "$REPO_ROOT/docs/STEP7_NEXT.md"
+#echo ""
+#echo "=================================================================="
+#echo "  RIEPILOGO INFORMATIVO STEP 7 (NON ESEGUITO AUTOMATICAMENTE)"
+#echo "=================================================================="
+#cat "$REPO_ROOT/docs/STEP7_NEXT.md"
 
 mark_phase_done "05_first_boot_verify" "verified"

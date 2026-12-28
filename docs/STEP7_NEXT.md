@@ -1,5 +1,7 @@
 # Step 7 (Guida informativa post-bootstrap)
 
+"Questa configurazione è ora automatizzata e opzionale nella Fase 6 (./bootstrap --only 6)"
+
 Il processo `./bootstrap` si arresta intenzionalmente allo stato verificato di fine Step 6:
 - Galaxy S8 avviato su kernel Linux Mainline (`aarch64`) da memoria interna (`USERDATA`);
 - Accesso SSH operativo su rete USB (`172.16.42.1`);

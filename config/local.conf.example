@@ -9,3 +9,10 @@ HOST_USB_IFACE=""
 # Opzionali per fissare versioni specifiche:
 # EXYNOS_COMMIT=""
 # ARMTIX_IMAGE_FILE="armtix-openrc-20260921.tar.xz"
+
+# Fase 6: "ask" (chiede all'utente), "yes" (automatico), "no" (salta)
+# SETUP_DESKTOP_ENV="ask"
+# INSTALL_BASE_APPS="ask"
+# BASE_APPS_PKGS="firefox thunar mousepad"
+# SWAY_PHONE_SCALE="3"
+# TARGET_WIFI_IP=""

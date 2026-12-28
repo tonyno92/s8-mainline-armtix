@@ -6,7 +6,7 @@ source "$SCRIPT_DIR/lib/common.sh"
 source "$SCRIPT_DIR/lib/state.sh"
 
 FROM_PHASE=1
-TO_PHASE=5
+TO_PHASE=6
 ONLY_PHASE=""
 FORCE=0
 NON_INTERACTIVE=0
@@ -18,9 +18,9 @@ usage() {
 Uso: ./bootstrap [opzioni]
 
 Opzioni:
-  --from <1..5>        Avvia dalla fase indicata (default: 1)
-  --to <1..5>          Si ferma alla fase indicata (default: 5)
-  --only <1..5>        Esegue solo una fase specifica
+  --from <1..6>        Avvia dalla fase indicata (default: 1)
+  --to <1..6>          Si ferma alla fase indicata (default: 5)
+  --only <1..6>        Esegue solo una fase specifica
   --force              Riesegue anche fasi già completate
   --non-interactive    Fallisce invece di chiedere input
   --skip-doctor        Salta il controllo iniziale
@@ -48,7 +48,7 @@ if [[ -n "$ONLY_PHASE" ]]; then
   TO_PHASE="$ONLY_PHASE"
 fi
 
-export FORCE NON_INTERACTIVE
+export FORCE NON_INTERACTIVE CUSTOM_CONF
 
 init_paths
 load_config "$CUSTOM_CONF"
@@ -71,7 +71,8 @@ PHASES=(
   "02_device_backup:Backup di sicurezza S8 (BOOT/EFS/RECOVERY) e ispezione firmware"
   "03_build_artifacts:Download busybox, compilazione kernel Mainline/shim e ARMtix"
   "04_flash_device:Formattazione USERDATA, installazione ARMtix/moduli/firmware e flash BOOT"
-  "05_first_boot_verify:Riavvio, verifica SSH/RNDIS/GPU/CPU/Wi-Fi + guida Step 7"
+  "05_first_boot_verify:Riavvio, verifica SSH/RNDIS/GPU/CPU/Wi-Fi"
+  "06_desktop_minipc:Setup opzionale ambiente Linux Desktop/Mini-PC (Sway, Panfrost, wayvnc, app)"
 )
 
 for idx in "${!PHASES[@]}"; do
@@ -83,7 +84,7 @@ for idx in "${!PHASES[@]}"; do
 
   echo ""
   echo "=================================================================="
-  log_info "FASE $num/5 ($phase_id): $phase_desc"
+  log_info "FASE $num/${#PHASES[@]} ($phase_id): $phase_desc"
   echo "=================================================================="
 
   if [[ "$FORCE" -eq 0 ]] && is_phase_done "$phase_id"; then
@@ -98,7 +99,13 @@ echo ""
 echo "=================================================================="
 log_ok "BOOTSTRAP COMPLETATO!"
 echo "=================================================================="
-if (( TO_PHASE >= 5 )); then
-  echo "Stato raggiunto: Galaxy S8 su Linux Mainline + ARMtix (pre-Step 7)."
-  echo "Guida informativa Step 7: $REPO_ROOT/docs/STEP7_NEXT.md"
+if is_phase_done "06_desktop_minipc"; then
+  echo "Ambiente Linux Desktop/Mini-PC configurato!"
+  echo "  1) SSH come armtix -> armtix-sway"
+  echo "  2) Secondo SSH come armtix -> s8-vnc-1080p"
+  echo "  3) Client VNC su porta 5900"
+elif (( TO_PHASE >= 5 )); then
+  echo "Stato raggiunto: Galaxy S8 su Linux Mainline + ARMtix (sistema base verificato)."
+  echo "Per configurare l'ambiente desktop/Mini-PC in seguito: ./bootstrap --only 6"
+  echo "Guida informativa: $REPO_ROOT/docs/STEP7_NEXT.md"
 fi
