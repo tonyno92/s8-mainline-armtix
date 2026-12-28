@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+ip -br link
+echo ""
+
+read -r -p "Inserisci il nome dell'interfaccia da impostare (es. enp101s0f0u2): " IFACE
+
+if [[ -z "$IFACE" ]]; then
+  echo "Errore: nessuna interfaccia inserita." >&2
+  exit 1
+fi
+
+if ! ip link show "$IFACE" >/dev/null 2>&1; then
+  echo "Errore: l'interfaccia '$IFACE' non esiste." >&2
+  exit 1
+fi
+
+# Evita l'errore di set -e se l'IP è già presente sull'interfaccia
+if ! ip addr show dev "$IFACE" | grep -q "172\.16\.42\.2/24"; then
+  sudo ip addr add 172.16.42.2/24 dev "$IFACE"
+fi
+
+sudo ip link set "$IFACE" up
+
+echo "Usa la password 'armtix'"
+ssh root@172.16.42.1
