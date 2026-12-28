@@ -24,5 +24,8 @@ save_meta() {
 load_meta() {
   local meta="$STATE_DIR/meta.env"
   # shellcheck source=/dev/null
-  [[ -f "$meta" ]] && source "$meta"
+  if [[ -f "$meta" ]]; then
+    source "$meta"
+  fi
+  return 0
 }
