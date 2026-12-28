@@ -19,7 +19,7 @@ Per capire nel dettaglio come funzionano a basso livello SoC Exynos 8895, bootlo
     ./bootstrap
 
 Opzioni principali:
-- `./bootstrap --from <1..5>` / `--to <1..5>` / `--only <1..5>`
+- `./bootstrap --from <1..6>` / `--to <1..6>` / `--only <1..6>`
 - `./bootstrap --force`
 - `./bootstrap --config <file>`
 - `./cleanup` (preserva i backup in `workspace/backup/`) | `./cleanup --all`
