@@ -22,7 +22,7 @@ case "${SETUP_DESKTOP_ENV:-ask}" in
     if [[ "${NON_INTERACTIVE:-0}" -eq 1 ]]; then
       die "SETUP_DESKTOP_ENV='ask' non valido con --non-interactive. Imposta SETUP_DESKTOP_ENV=yes oppure no in config/local.conf."
     fi
-    if ! confirm_action "Vuoi procedere ora a configurare l'ambiente Linux Desktop/Mini-PC (Wi-Fi persistente, GPU Panfrost, Sway, seatd e VNC 1080p)?"; then
+    if ! confirm_action "Vuoi procedere ora a configurare l'ambiente Linux Desktop/Mini-PC (Wi-Fi persistente, GPU Panfrost, Sway, seatd, VNC 1080p e s8-touch-ui)?"; then
       log_info "Configurazione ambiente Linux saltata su richiesta dell'utente."
       log_info "Potrai eseguirla in qualsiasi momento con: ./bootstrap --only 6"
       exit 0
@@ -66,7 +66,6 @@ ssh "${SSH_OPTS[@]}" "root@${TARGET_HOST}" '
 '
 
 if ! ssh "${SSH_OPTS[@]}" "root@${TARGET_HOST}" "ping -c 1 -W 3 artixlinux.org >/dev/null 2>&1"; then
-  # Prova prima ad avviare eventuale wpa_supplicant.conf già creato in Fase 5
   ssh "${SSH_OPTS[@]}" "root@${TARGET_HOST}" '
     if [ -s /etc/wpa_supplicant/wpa_supplicant.conf ]; then
       killall wpa_supplicant 2>/dev/null || true
@@ -113,7 +112,7 @@ EOW
 log_ok "Rete e Wi-Fi persistente pronti."
 
 # ------------------------------------------------------------------
-# 4. Aggiornamento pacman + Sway + Mesa Panfrost + WayVNC + seatd
+# 4. Aggiornamento pacman + Sway + swaybg + Mesa Panfrost + WayVNC + seatd
 #    Nota: installa solo `seatd` (senza `seatd-openrc`) per evitare
 #    conflitto init-logind con `elogind-openrc` già attivo di default.
 # ------------------------------------------------------------------
@@ -123,13 +122,13 @@ ssh "${SSH_OPTS[@]}" "root@${TARGET_HOST}" '
   pacman -Syu --noconfirm
   pacman -S --noconfirm --needed \
     sudo nano htop git tmux curl wget usbutils \
-    mesa mesa-utils sway foot wofi waybar xorg-xwayland ttf-dejavu wayvnc seatd
+    mesa mesa-utils sway swaybg foot wofi waybar xorg-xwayland ttf-dejavu wayvnc seatd
 ' 2>&1 | tee -a "$LOG_FILE"
 
 # ------------------------------------------------------------------
-# 5. Utente armtix, sudoers, demone seatd, config Sway e s8-vnc-1080p
+# 5. Utente armtix, sudoers, seatd, config Sway, s8-vnc-1080p e s8-touch-ui
 # ------------------------------------------------------------------
-log_info "Configurazione utente 'armtix', demone seatd, Sway (scale ${SWAY_PHONE_SCALE:-3}) e s8-vnc-1080p..."
+log_info "Configurazione utente 'armtix', seatd, Sway, s8-vnc-1080p e /usr/local/bin/s8-touch-ui..."
 ssh "${SSH_OPTS[@]}" "root@${TARGET_HOST}" "SWAY_SCALE='${SWAY_PHONE_SCALE:-3}' bash -s" << 'EOF_REMOTE'
   set -e
 
@@ -162,6 +161,7 @@ EOS
     echo 'export WLR_NO_HARDWARE_CURSORS=1' >> "$BASH_PROF"
   chown -R armtix:armtix /home/armtix
 
+  # Comando di sistema per uscita desktop Full HD via wayvnc
   cat << 'EOV' > /usr/local/bin/s8-vnc-1080p
 #!/bin/sh
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -185,6 +185,412 @@ else
 fi
 EOV
   chmod 755 /usr/local/bin/s8-vnc-1080p
+
+  # Comando di sistema per UI touch sullo schermo del Galaxy S8
+  cat << 'EOT' > /usr/local/bin/s8-touch-ui
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ "${EUID:-$(id -u)}" -eq 0 ]]; then
+  echo "❌ Esegui questo script come utente normale ('armtix'), non come root."
+  exit 1
+fi
+
+STATE_DIR="$HOME/.local/state/s8-touch-ui"
+BACKUP_DIR="$STATE_DIR/backups"
+FILES_MANIFEST="$STATE_DIR/created_files.txt"
+PKGS_MANIFEST="$STATE_DIR/added_pkgs.txt"
+
+SWAY_TOUCH_CFG="$HOME/.config/sway/config.touch"
+WAYBAR_CFG="$HOME/.config/waybar/touch-config.jsonc"
+WAYBAR_CSS="$HOME/.config/waybar/touch-style.css"
+KBD_BIN="/usr/local/bin/wvkbd-mobintl"
+
+TOUCH_SCALE="${S8_TOUCH_SCALE:-3}"
+KBD_HEIGHT_PORTRAIT="${S8_KBD_H:-320}"
+KBD_HEIGHT_LANDSCAPE="${S8_KBD_L:-200}"
+KBD_FONT="${S8_KBD_FONT:-DejaVu Sans 18}"
+AUTO_YES=0
+
+log_i() { printf '\033[1;34m[INFO]\033[0m %s\n' "$*"; }
+log_ok() { printf '\033[1;32m[OK]\033[0m   %s\n' "$*"; }
+log_w() { printf '\033[1;33m[WARN]\033[0m %s\n' "$*"; }
+
+confirm() {
+  local prompt="$1"
+  [[ "$AUTO_YES" -eq 1 ]] && return 0
+  local ans
+  read -rp "$prompt [s/N]: " ans
+  [[ "$ans" =~ ^[sS]$ ]]
+}
+
+record_file() {
+  local path="$1"
+  mkdir -p "$STATE_DIR"
+  touch "$FILES_MANIFEST"
+  grep -qxF "$path" "$FILES_MANIFEST" || echo "$path" >> "$FILES_MANIFEST"
+}
+
+record_pkg() {
+  local pkg="$1"
+  mkdir -p "$STATE_DIR"
+  touch "$PKGS_MANIFEST"
+  grep -qxF "$pkg" "$PKGS_MANIFEST" || echo "$pkg" >> "$PKGS_MANIFEST"
+}
+
+install_missing_pkgs() {
+  local missing=()
+  for p in "$@"; do
+    if ! pacman -Qq "$p" >/dev/null 2>&1; then
+      missing+=("$p")
+    fi
+  done
+  if (( ${#missing[@]} > 0 )); then
+    log_i "Installazione pacchetti mancanti: ${missing[*]}"
+    sudo pacman -S --needed --noconfirm "${missing[@]}"
+    for p in "${missing[@]}"; do
+      record_pkg "$p"
+    done
+  fi
+}
+
+setup_env() {
+  export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+  export LIBSEAT_BACKEND=seatd
+  export WLR_LIBINPUT_NO_DEVICES=1
+  export WLR_NO_HARDWARE_CURSORS=1
+  export MOZ_ENABLE_WAYLAND=1
+  export QT_QPA_PLATFORM="wayland;xcb"
+  export GDK_BACKEND="wayland,x11"
+  if [[ -f /usr/local/lib/armtix/gpu-env ]]; then
+    # shellcheck source=/dev/null
+    . /usr/local/lib/armtix/gpu-env
+  fi
+}
+
+cmd_install() {
+  mkdir -p "$STATE_DIR" "$BACKUP_DIR" "$HOME/.config/sway" "$HOME/.config/waybar"
+  touch "$FILES_MANIFEST" "$PKGS_MANIFEST"
+
+  log_i "Verifica pacchetti base UI touch (sway, swaybg, waybar, foot, wofi, ttf-dejavu)..."
+  install_missing_pkgs sway swaybg waybar foot wofi ttf-dejavu
+
+  for f in "$SWAY_TOUCH_CFG" "$WAYBAR_CFG" "$WAYBAR_CSS"; do
+    if [[ -f "$f" ]] && ! grep -qxF "$f" "$FILES_MANIFEST"; then
+      cp -a "$f" "$BACKUP_DIR/$(basename "$f").bak"
+    fi
+  done
+
+  log_i "Creazione configurazione Sway touch ($SWAY_TOUCH_CFG, scale=${TOUCH_SCALE})..."
+  cat << EOF > "$SWAY_TOUCH_CFG"
+include ${HOME}/.config/sway/output.conf
+
+set \$mod Mod4
+set \$term foot
+set \$menu wofi --show drun
+
+output DSI-1 enable
+output DSI-1 scale ${TOUCH_SCALE}
+output DSI-1 bg #1b202b solid_color
+
+workspace_layout default
+default_orientation vertical
+
+font pango:DejaVu Sans 11
+default_border normal 2
+default_floating_border normal 2
+gaps inner 4
+
+input type:touch {
+    events enabled
+    map_to_output DSI-1
+}
+
+exec waybar -c ${WAYBAR_CFG} -s ${WAYBAR_CSS}
+
+bindsym \$mod+Return exec \$term
+bindsym \$mod+d exec \$menu
+bindsym \$mod+Shift+q kill
+bindsym \$mod+Shift+e exec swaymsg exit
+EOF
+  record_file "$SWAY_TOUCH_CFG"
+
+  log_i "Creazione Waybar touch ($WAYBAR_CFG)..."
+  cat << EOF > "$WAYBAR_CFG"
+{
+    "layer": "top",
+    "position": "top",
+    "height": 42,
+    "modules-left": ["custom/apps", "custom/kbd", "custom/term", "custom/swap", "custom/layout", "custom/float", "custom/rotate", "custom/close"],
+    "modules-right": ["battery", "clock"],
+
+    "custom/apps": {
+        "format": " Apps ",
+        "on-click": "pkill -x wofi || wofi --show drun",
+        "tooltip": false
+    },
+    "custom/kbd": {
+        "format": " Kbd ",
+        "on-click": "sh -c 'if pgrep -x wvkbd-mobintl >/dev/null; then pkill -x wvkbd-mobintl; else wvkbd-mobintl -H ${KBD_HEIGHT_PORTRAIT} -L ${KBD_HEIGHT_LANDSCAPE} --fn \"${KBD_FONT}\" & fi'",
+        "tooltip": false
+    },
+    "custom/term": {
+        "format": " >_ ",
+        "on-click": "foot &",
+        "tooltip": false
+    },
+    "custom/swap": {
+        "format": " ⇅ ",
+        "on-click": "sh -c 'swaymsg move down | grep -q \"true\" || swaymsg move up'",
+        "tooltip": false
+    },
+    "custom/layout": {
+        "format": " ⊞ ",
+        "on-click": "swaymsg layout toggle splitv tabbed splith",
+        "tooltip": false
+    },
+    "custom/float": {
+        "format": " ❐ ",
+        "on-click": "swaymsg floating toggle",
+        "tooltip": false
+    },
+    "custom/rotate": {
+        "format": " ↻ ",
+        "on-click": "sh -c 'if swaymsg -t get_outputs | grep -q \"\\\"transform\\\": \\\"normal\\\"\"; then swaymsg output DSI-1 transform 90; else swaymsg output DSI-1 transform normal; fi'",
+        "tooltip": false
+    },
+    "custom/close": {
+        "format": " ✕ ",
+        "on-click": "swaymsg kill",
+        "tooltip": false
+    },
+    "battery": {
+        "format": "{capacity}%",
+        "interval": 30
+    },
+    "clock": {
+        "format": "{:%H:%M}"
+    }
+}
+EOF
+  record_file "$WAYBAR_CFG"
+
+  cat << 'EOF' > "$WAYBAR_CSS"
+* {
+    font-family: "DejaVu Sans", sans-serif;
+    font-size: 13px;
+    border: none;
+    border-radius: 6px;
+}
+window#waybar {
+    background-color: #161821;
+    color: #e6e8f0;
+}
+#custom-apps, #custom-kbd, #custom-term, #custom-swap, #custom-layout, #custom-float, #custom-rotate, #custom-close {
+    background-color: #2b3042;
+    color: #ffffff;
+    margin: 4px 2px;
+    padding: 4px 6px;
+}
+#custom-close {
+    background-color: #7c2d3b;
+}
+#battery, #clock {
+    margin: 4px 4px;
+    padding: 4px 4px;
+}
+EOF
+  record_file "$WAYBAR_CSS"
+
+  if [[ -x "$KBD_BIN" ]]; then
+    log_ok "Tastiera virtuale già presente: $KBD_BIN"
+  elif confirm "Vuoi compilare e installare anche la tastiera su schermo (wvkbd-mobintl)?"; then
+    log_i "Installazione dipendenze temporanee per wvkbd-mobintl..."
+    install_missing_pkgs git base-devel pkgconf wayland wayland-protocols pango cairo libxkbcommon
+    local tmp_kbd="/tmp/wvkbd-build-$$"
+    rm -rf "$tmp_kbd"
+    git clone --depth 1 https://github.com/jjsullivan5196/wvkbd.git "$tmp_kbd"
+    make -C "$tmp_kbd" -j"$(nproc)" wvkbd-mobintl
+    sudo install -m 755 "$tmp_kbd/wvkbd-mobintl" "$KBD_BIN"
+    rm -rf "$tmp_kbd"
+    record_file "$KBD_BIN"
+    log_ok "Tastiera touch installata in $KBD_BIN"
+  else
+    log_i "Tastiera virtuale saltata (potrai installarla dopo rilanciando: s8-touch-ui install)."
+  fi
+
+  echo ""
+  log_ok "UI touch installata!"
+  echo "  - Avvio UI touch:         s8-touch-ui"
+  echo "  - Disinstallazione/clean: s8-touch-ui uninstall"
+}
+
+cmd_start() {
+  if [[ ! -f "$SWAY_TOUCH_CFG" ]]; then
+    log_w "UI touch non ancora configurata. Eseguo prima 'install'..."
+    cmd_install
+  fi
+
+  setup_env
+
+  if [[ ! -S /run/seatd.sock ]]; then
+    log_w "/run/seatd.sock assente. Provo ad avviare seatd via sudo..."
+    if [[ -x /etc/local.d/seatd.start ]]; then
+      sudo /etc/local.d/seatd.start
+      sleep 1
+    else
+      echo "❌ seatd non attivo. Verifica /etc/local.d/seatd.start."
+      exit 1
+    fi
+  fi
+
+  local existing_sock
+  existing_sock=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2>/dev/null | head -n1 || true)
+  if [[ -n "$existing_sock" ]]; then
+    export SWAYSOCK="$existing_sock"
+    log_i "Sway già in esecuzione: commuto su schermo DSI-1 (scale ${TOUCH_SCALE})..."
+    swaymsg output DSI-1 enable >/dev/null 2>&1 || true
+    swaymsg output DSI-1 scale "${TOUCH_SCALE}" >/dev/null 2>&1 || true
+    for h in $(swaymsg -t get_outputs 2>/dev/null | grep -oE 'HEADLESS-[0-9]+' || true); do
+      swaymsg output "$h" disable >/dev/null 2>&1 || true
+    done
+    log_ok "Schermo telefono riattivato in modalità touch."
+    exit 0
+  fi
+
+  log_i "Avvio interfaccia touch Sway su Galaxy S8..."
+  exec armtix-sway -c "$SWAY_TOUCH_CFG"
+}
+
+cmd_stop() {
+  setup_env
+  log_i "Arresto componenti UI touch..."
+  pkill -x wvkbd-mobintl 2>/dev/null || true
+  pkill -f "waybar -c $WAYBAR_CFG" 2>/dev/null || true
+
+  local existing_sock
+  existing_sock=$(ls "$XDG_RUNTIME_DIR"/sway-ipc.*.sock 2>/dev/null | head -n1 || true)
+  if [[ -n "$existing_sock" ]] && pgrep -af "config\.touch" >/dev/null 2>&1; then
+    SWAYSOCK="$existing_sock" swaymsg exit >/dev/null 2>&1 || true
+    sleep 1
+  fi
+  log_ok "UI touch arrestata."
+}
+
+cmd_status() {
+  echo "=== Stato S8 Touch UI ==="
+  echo "Config Sway touch:   $([[ -f "$SWAY_TOUCH_CFG" ]] && echo 'presente' || echo 'assente')"
+  echo "Config Waybar touch: $([[ -f "$WAYBAR_CFG" ]] && echo 'presente' || echo 'assente')"
+  echo "Tastiera wvkbd:      $([[ -x "$KBD_BIN" ]] && echo 'presente' || echo 'assente')"
+  echo "seatd socket:        $([[ -S /run/seatd.sock ]] && echo 'attivo' || echo 'non attivo')"
+  echo "Sway attivo:         $(pgrep -x sway >/dev/null 2>&1 && echo 'sì' || echo 'no')"
+  echo "wvkbd attiva:        $(pgrep -x wvkbd-mobintl >/dev/null 2>&1 && echo 'sì' || echo 'no')"
+  if [[ -f "$PKGS_MANIFEST" ]] && [[ -s "$PKGS_MANIFEST" ]]; then
+    echo "Pacchetti aggiunti dallo script: $(tr '\n' ' ' < "$PKGS_MANIFEST")"
+  else
+    echo "Pacchetti aggiunti dallo script: nessuno"
+  fi
+}
+
+cmd_uninstall() {
+  echo "⚠️  Verranno rimossi tutti i file e le configurazioni della UI touch,"
+  echo "   ripristinando eventuali backup e tornando alla situazione precedente."
+  confirm "Vuoi procedere con disinstallazione e cleanup completo?" || { echo "Annullato."; exit 0; }
+
+  cmd_stop
+
+  if [[ -f "$FILES_MANIFEST" ]]; then
+    while IFS= read -r f; do
+      [[ -n "$f" ]] || continue
+      if [[ "$f" == /usr/local/* ]]; then
+        sudo rm -f "$f"
+      else
+        rm -f "$f"
+      fi
+    done < "$FILES_MANIFEST"
+  fi
+
+  rm -f "$SWAY_TOUCH_CFG" "$WAYBAR_CFG" "$WAYBAR_CSS"
+
+  if [[ -d "$BACKUP_DIR" ]]; then
+    for bak in "$BACKUP_DIR"/*.bak; do
+      [[ -f "$bak" ]] || continue
+      local base
+      base=$(basename "$bak" .bak)
+      case "$base" in
+        config.touch) mv -f "$bak" "$SWAY_TOUCH_CFG" ;;
+        touch-config.jsonc) mv -f "$bak" "$WAYBAR_CFG" ;;
+        touch-style.css) mv -f "$bak" "$WAYBAR_CSS" ;;
+      esac
+    done
+  fi
+
+  if [[ -f "$PKGS_MANIFEST" ]] && [[ -s "$PKGS_MANIFEST" ]]; then
+    mapfile -t added_pkgs < "$PKGS_MANIFEST"
+    if (( ${#added_pkgs[@]} > 0 )); then
+      echo "Pacchetti installati da questo script: ${added_pkgs[*]}"
+      if confirm "Vuoi disinstallare anche questi pacchetti con pacman -Rns?"; then
+        sudo pacman -Rns --noconfirm "${added_pkgs[@]}" || true
+      fi
+    fi
+  fi
+
+  rm -rf "$STATE_DIR"
+  rmdir "$HOME/.config/waybar" 2>/dev/null || true
+
+  log_ok "Cleanup completato! L'S8 è tornato esattamente allo stato precedente."
+  echo "ℹ️  Comando di sistema rimasto in /usr/local/bin/s8-touch-ui (per rimuoverlo: sudo rm -f /usr/local/bin/s8-touch-ui)."
+}
+
+usage() {
+  cat << 'EOU'
+Uso: s8-touch-ui [comando] [opzioni]
+
+Comandi:
+  (nessuno) | start [--scale N] Avvia UI touch (installa alla prima esecuzione)
+  install [--scale N] [--yes]   Configura UI touch e compila wvkbd se richiesto
+  stop                          Arresta Sway touch, Waybar touch e tastiera
+  status                        Mostra stato componenti e pacchetti tracciati
+  uninstall | cleanup [--yes]   Rimuove tutto e ripristina lo stato precedente
+
+Opzioni:
+  --scale <valore>              Fattore di scala display DSI-1 (default: 3)
+  --yes, -y                     Conferma automatica alle domande
+  --help, -h                    Mostra questo aiuto
+EOU
+}
+
+CMD=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --scale) TOUCH_SCALE="${2:-3}"; shift 2 ;;
+    --yes|-y) AUTO_YES=1; shift ;;
+    --help|-h) usage; exit 0 ;;
+    -*) echo "Opzione sconosciuta: $1" >&2; usage; exit 1 ;;
+    *)
+      if [[ -z "$CMD" ]]; then
+        CMD="$1"
+      else
+        echo "Argomento inatteso: $1" >&2; usage; exit 1
+      fi
+      shift
+      ;;
+  esac
+done
+
+CMD="${CMD:-start}"
+
+case "$CMD" in
+  install|setup) cmd_install ;;
+  start) cmd_start ;;
+  stop) cmd_stop ;;
+  status) cmd_status ;;
+  uninstall|cleanup) cmd_uninstall ;;
+  help) usage ;;
+  *) echo "Comando non valido: $CMD" >&2; usage; exit 1 ;;
+esac
+EOT
+  chmod 755 /usr/local/bin/s8-touch-ui
 
   # Verifica live GPU Panfrost
   if [ -f /usr/local/lib/armtix/gpu-env ]; then

@@ -101,9 +101,8 @@ log_ok "BOOTSTRAP COMPLETATO!"
 echo "=================================================================="
 if is_phase_done "06_desktop_minipc"; then
   echo "Ambiente Linux Desktop/Mini-PC configurato!"
-  echo "  1) SSH come armtix -> armtix-sway"
-  echo "  2) Secondo SSH come armtix -> s8-vnc-1080p"
-  echo "  3) Client VNC su porta 5900"
+  echo "  - UI Touch su schermo S8:         SSH come armtix -> s8-touch-ui"
+  echo "  - Desktop su monitor (VNC 1080p): SSH come armtix -> armtix-sway + s8-vnc-1080p (porta 5900)"
 elif (( TO_PHASE >= 5 )); then
   echo "Stato raggiunto: Galaxy S8 su Linux Mainline + ARMtix (sistema base verificato)."
   echo "Per configurare l'ambiente desktop/Mini-PC in seguito: ./bootstrap --only 6"
